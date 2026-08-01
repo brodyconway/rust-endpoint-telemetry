@@ -1,0 +1,12 @@
+{
+  "name": "rust-endpoint-telemetry",
+  "private": true,
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  },
+  "scripts": {
+    "lint": "pnpm --filter web lint",
+    "build": "pnpm --filter web build",
+    "dev": "pnpm --filter web dev"
+  }
+}
