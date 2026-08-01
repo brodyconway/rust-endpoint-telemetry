@@ -1,0 +1,17 @@
+use clap::{Parser, ValueEnum};
+
+#[derive(Debug, Clone, Parser)]
+#[command(name = "endpoint-agent")]
+pub struct Cli {
+    #[arg(long, value_enum)]
+    pub collector: CollectorKind,
+
+    #[arg(long)]
+    pub max_events: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum CollectorKind {
+    Synthetic,
+}
