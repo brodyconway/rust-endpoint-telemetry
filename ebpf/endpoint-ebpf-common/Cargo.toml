@@ -1,0 +1,8 @@
+[package]
+name = "endpoint-ebpf-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Shared, no_std types passed between the kernel-side eBPF programs and userspace.
+[dependencies]

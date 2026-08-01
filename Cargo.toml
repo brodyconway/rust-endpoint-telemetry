@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/agent",
+    "crates/server",
+    "crates/detection",
+    "ebpf/endpoint-ebpf-common",
+]
+
+# The eBPF crate (ebpf/endpoint-ebpf) is built as a separate no_std target
+# and is intentionally excluded from the main workspace.
+exclude = ["ebpf/endpoint-ebpf"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+protocol = { path = "crates/protocol" }
+endpoint-ebpf-common = { path = "ebpf/endpoint-ebpf-common" }
