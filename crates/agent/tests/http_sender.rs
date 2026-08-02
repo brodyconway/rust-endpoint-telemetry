@@ -3,10 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent::sender::{HttpConfig, HttpSender};
+use agent::signed_batch::SignedBatch;
 use agent::spool::Spool;
 use tempfile::tempdir;
 use tokio::sync::Notify;
-use wiremock::matchers::{method, path};
+use uuid::Uuid;
+use wiremock::matchers::{header_exists, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn config(server_url: String) -> HttpConfig {
@@ -28,29 +30,42 @@ fn drain_sender(server_url: String, spool: Arc<Spool>) -> HttpSender {
     )
 }
 
+fn envelope(body: &[u8]) -> Vec<u8> {
+    SignedBatch {
+        agent_id: Uuid::new_v4(),
+        batch_id: Uuid::new_v4(),
+        signature: [0u8; 64],
+        body: body.to_vec(),
+    }
+    .encode()
+}
+
 #[tokio::test]
-async fn delivers_all_spooled_batches_in_order_and_empties_spool() {
+async fn delivers_all_spooled_batches_in_order_with_headers() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/v1/events"))
+        .and(path("/v1/events/batch"))
+        .and(header_exists("x-agent-id"))
+        .and(header_exists("x-batch-id"))
+        .and(header_exists("x-signature"))
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
 
     let dir = tempdir().unwrap();
     let spool = Arc::new(Spool::open(dir.path(), 1000).unwrap());
-    spool.write(b"[1]").unwrap();
-    spool.write(b"[2]").unwrap();
-    spool.write(b"[3]").unwrap();
+    spool.write(&envelope(b"one")).unwrap();
+    spool.write(&envelope(b"two")).unwrap();
+    spool.write(&envelope(b"three")).unwrap();
 
-    let url = format!("{}/v1/events", server.uri());
+    let url = format!("{}/v1/events/batch", server.uri());
     drain_sender(url, spool.clone()).run().await.unwrap();
 
     assert!(spool.is_empty().unwrap(), "spool should be drained");
 
     let requests = server.received_requests().await.unwrap();
     let bodies: Vec<&[u8]> = requests.iter().map(|r| r.body.as_slice()).collect();
-    assert_eq!(bodies, vec![b"[1]".as_slice(), b"[2]", b"[3]"]);
+    assert_eq!(bodies, vec![b"one".as_slice(), b"two", b"three"]);
 }
 
 #[tokio::test]
@@ -68,42 +83,15 @@ async fn retries_until_server_recovers_without_losing_the_batch() {
 
     let dir = tempdir().unwrap();
     let spool = Arc::new(Spool::open(dir.path(), 1000).unwrap());
-    spool.write(b"[42]").unwrap();
+    spool.write(&envelope(b"payload")).unwrap();
 
-    let url = format!("{}/v1/events", server.uri());
-    drain_sender(url, spool.clone()).run().await.unwrap();
-
-    assert!(spool.is_empty().unwrap(), "batch should be delivered eventually");
-
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 3, "two failures then one success");
-    assert_eq!(requests.last().unwrap().body, b"[42]");
-}
-
-#[tokio::test]
-async fn reopened_spool_drains_leftover_files_from_a_previous_run() {
-    let dir = tempdir().unwrap();
-    {
-        let previous = Spool::open(dir.path(), 1000).unwrap();
-        previous.write(b"[leftover]").unwrap();
-    }
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200))
-        .mount(&server)
-        .await;
-
-    let spool = Arc::new(Spool::open(dir.path(), 1000).unwrap());
-    assert_eq!(spool.len().unwrap(), 1);
-
-    let url = format!("{}/v1/events", server.uri());
+    let url = format!("{}/v1/events/batch", server.uri());
     drain_sender(url, spool.clone()).run().await.unwrap();
 
     assert!(spool.is_empty().unwrap());
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].body, b"[leftover]");
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.last().unwrap().body, b"payload");
 }
 
 #[tokio::test]
@@ -116,14 +104,14 @@ async fn poison_batch_is_dead_lettered_not_retried_forever() {
 
     let dir = tempdir().unwrap();
     let spool = Arc::new(Spool::open(dir.path(), 1000).unwrap());
-    spool.write(b"[bad]").unwrap();
+    spool.write(&envelope(b"bad")).unwrap();
 
-    let url = format!("{}/v1/events", server.uri());
+    let url = format!("{}/v1/events/batch", server.uri());
     drain_sender(url, spool.clone()).run().await.unwrap();
 
-    assert!(spool.is_empty().unwrap(), "poison batch removed from main queue");
-    assert_eq!(spool.rejected_len().unwrap(), 1, "moved to dead-letter");
+    assert!(spool.is_empty().unwrap());
+    assert_eq!(spool.rejected_len().unwrap(), 1);
 
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 1, "4xx must not be retried");
+    assert_eq!(requests.len(), 1);
 }

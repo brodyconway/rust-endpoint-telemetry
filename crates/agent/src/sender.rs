@@ -3,10 +3,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use reqwest::Client;
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
+use protocol::transport::{AGENT_ID_HEADER, BATCH_ID_HEADER, SIGNATURE_HEADER};
+
+use crate::signed_batch::SignedBatch;
 use crate::spool::Spool;
 
 #[derive(Debug, Clone)]
@@ -88,11 +93,19 @@ impl HttpSender {
     }
 
     async fn deliver(&self, bytes: &[u8]) -> Delivery {
+        let batch = match SignedBatch::decode(bytes) {
+            Ok(batch) => batch,
+            Err(_) => return Delivery::Rejected,
+        };
+
         let response = self
             .client
             .post(&self.config.server_url)
-            .header("content-type", "application/json")
-            .body(bytes.to_vec())
+            .header(AGENT_ID_HEADER, batch.agent_id.to_string())
+            .header(BATCH_ID_HEADER, batch.batch_id.to_string())
+            .header(SIGNATURE_HEADER, STANDARD.encode(batch.signature))
+            .header("content-encoding", "zstd")
+            .body(batch.body)
             .send()
             .await;
 
