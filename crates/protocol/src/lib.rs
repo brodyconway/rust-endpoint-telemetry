@@ -1,6 +1,9 @@
 mod event;
 mod process_id;
 
+pub mod transport;
+pub mod enrollment;
+
 #[cfg(test)]
 mod tests;
 
