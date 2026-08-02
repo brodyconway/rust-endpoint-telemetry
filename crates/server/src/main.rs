@@ -23,6 +23,15 @@ async fn main() -> anyhow::Result<()> {
 
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
+    if let Ok(token) = std::env::var("ENROLLMENT_TOKEN") {
+        sqlx::query(
+            "INSERT INTO enrollment_tokens (token_hash) VALUES ($1) ON CONFLICT (token_hash) DO NOTHING",
+        )
+        .bind(server::crypto::token_hash(&token))
+        .execute(&pool)
+        .await?;
+    }
+
     let app = app(pool).layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = bind_addr.parse()?;

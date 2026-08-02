@@ -30,8 +30,10 @@ pub struct EventRow {
 pub struct AgentRow {
     pub id: Uuid,
     pub hostname: String,
-    pub boot_id: Uuid,
+    pub boot_id: Option<Uuid>,
     pub public_key: Option<String>,
+    pub os: Option<String>,
+    pub kernel_version: Option<String>,
     pub enrolled_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
 }
