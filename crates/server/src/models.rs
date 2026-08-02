@@ -1,0 +1,37 @@
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::types::Json;
+use sqlx::FromRow;
+use uuid::Uuid;
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct EventRow {
+    #[serde(skip_serializing)]
+    pub id: i64,
+    pub event_id: Uuid,
+    pub agent_id: Uuid,
+    pub batch_id: Uuid,
+    pub sequence_number: i64,
+    pub schema_version: i32,
+    pub observed_at: i64,
+    pub hostname: String,
+    pub boot_id: Uuid,
+    pub pid: i64,
+    pub ppid: i64,
+    pub uid: i64,
+    pub process_start_time: i64,
+    pub executable: String,
+    pub event_type: String,
+    pub payload: Json<serde_json::Value>,
+    pub received_at: DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct AgentRow {
+    pub id: Uuid,
+    pub hostname: String,
+    pub boot_id: Uuid,
+    pub public_key: Option<String>,
+    pub enrolled_at: DateTime<Utc>,
+    pub last_seen_at: DateTime<Utc>,
+}
