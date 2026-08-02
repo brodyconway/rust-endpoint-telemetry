@@ -1,19 +1,19 @@
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use protocol::transport::{AGENT_ID_HEADER, BATCH_ID_HEADER, SIGNATURE_HEADER};
 use protocol::{EventPayload, TelemetryEvent};
 
+use crate::crypto;
 use crate::error::{AppError, AppResult};
 use crate::models::EventRow;
 use crate::pagination::{decode_cursor, encode_cursor};
 use crate::AppState;
-
-const BATCH_NAMESPACE: Uuid = Uuid::from_bytes([
-    0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
-]);
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
@@ -27,14 +27,16 @@ fn event_type(payload: &EventPayload) -> &'static str {
     }
 }
 
-fn derive_batch_id(events: &[TelemetryEvent]) -> Uuid {
-    let mut ids: Vec<Uuid> = events.iter().map(|event| event.event_id).collect();
-    ids.sort();
-    let mut bytes = Vec::with_capacity(ids.len() * 16);
-    for id in ids {
-        bytes.extend_from_slice(id.as_bytes());
-    }
-    Uuid::new_v5(&BATCH_NAMESPACE, &bytes)
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> AppResult<&'a str> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| AppError::BadRequest(format!("missing or invalid header: {name}")))
+}
+
+fn header_uuid(headers: &HeaderMap, name: &str) -> AppResult<Uuid> {
+    Uuid::parse_str(header_str(headers, name)?)
+        .map_err(|_| AppError::BadRequest(format!("invalid uuid header: {name}")))
 }
 
 #[derive(Debug, Serialize)]
@@ -46,33 +48,40 @@ pub struct IngestResponse {
 
 pub async fn ingest_batch(
     State(state): State<AppState>,
-    Json(events): Json<Vec<TelemetryEvent>>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> AppResult<Json<IngestResponse>> {
+    let agent_id = header_uuid(&headers, AGENT_ID_HEADER)?;
+    let batch_id = header_uuid(&headers, BATCH_ID_HEADER)?;
+    let signature = header_str(&headers, SIGNATURE_HEADER)?;
+
+    let public_key: Option<String> =
+        sqlx::query_scalar::<_, Option<String>>("SELECT public_key FROM agents WHERE id = $1")
+            .bind(agent_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .flatten();
+    let public_key = public_key.ok_or_else(|| AppError::Unauthorized("unknown agent".to_string()))?;
+
+    if !crypto::verify(&public_key, signature, &body) {
+        return Err(AppError::Unauthorized("signature verification failed".to_string()));
+    }
+
+    let raw = zstd::decode_all(body.as_ref())
+        .map_err(|_| AppError::BadRequest("invalid batch encoding".to_string()))?;
+    let events: Vec<TelemetryEvent> = serde_json::from_slice(&raw)
+        .map_err(|_| AppError::BadRequest("invalid batch payload".to_string()))?;
+
     if events.is_empty() {
         return Err(AppError::BadRequest("empty batch".to_string()));
     }
-
-    let agent_id = events[0].agent_id;
     if events.iter().any(|event| event.agent_id != agent_id) {
         return Err(AppError::BadRequest(
-            "all events in a batch must share one agent_id".to_string(),
+            "event agent_id does not match header".to_string(),
         ));
     }
 
-    let batch_id = derive_batch_id(&events);
-    let first = &events[0];
-
     let mut tx = state.pool.begin().await?;
-
-    sqlx::query(
-        "INSERT INTO agents (id, hostname, boot_id) VALUES ($1, $2, $3) \
-         ON CONFLICT (id) DO UPDATE SET last_seen_at = now(), hostname = EXCLUDED.hostname, boot_id = EXCLUDED.boot_id",
-    )
-    .bind(agent_id)
-    .bind(&first.hostname)
-    .bind(first.boot_id)
-    .execute(&mut *tx)
-    .await?;
 
     let batch_inserted = sqlx::query_scalar::<_, i64>(
         "INSERT INTO event_batches (batch_id, agent_id, event_count) VALUES ($1, $2, $3) \

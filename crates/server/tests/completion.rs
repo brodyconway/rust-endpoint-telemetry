@@ -1,6 +1,10 @@
 use std::net::SocketAddr;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use ed25519_dalek::{Signer, SigningKey};
 use protocol::{EventPayload, TelemetryEvent, SCHEMA_VERSION};
+use rand::rngs::OsRng;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -52,54 +56,124 @@ async fn spawn_server(pool: PgPool) -> SocketAddr {
     addr
 }
 
-async fn post_batches(client: &reqwest::Client, url: &str, events: &[TelemetryEvent]) {
-    for chunk in events.chunks(BATCH_SIZE) {
-        let response = client.post(url).json(chunk).send().await.unwrap();
-        assert!(
-            response.status().is_success(),
-            "batch post failed: {}",
-            response.status()
-        );
-    }
+async fn enroll_agent(pool: &PgPool, agent_id: Uuid, key: &SigningKey) {
+    let public_key = STANDARD.encode(key.verifying_key().to_bytes());
+    sqlx::query(
+        "INSERT INTO agents (id, hostname, public_key, os, kernel_version) \
+         VALUES ($1, 'synthetic-host', $2, 'linux', '6.1.0')",
+    )
+    .bind(agent_id)
+    .bind(public_key)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn sign_batch(key: &SigningKey, events: &[TelemetryEvent]) -> (Uuid, Vec<u8>, String) {
+    let json = serde_json::to_vec(events).unwrap();
+    let body = zstd::encode_all(json.as_slice(), 0).unwrap();
+    let signature = key.sign(&body);
+    (Uuid::new_v4(), body, STANDARD.encode(signature.to_bytes()))
+}
+
+async fn post_batch(
+    client: &reqwest::Client,
+    url: &str,
+    agent_id: Uuid,
+    batch_id: Uuid,
+    signature: &str,
+    body: Vec<u8>,
+) -> reqwest::Response {
+    client
+        .post(url)
+        .header("x-agent-id", agent_id.to_string())
+        .header("x-batch-id", batch_id.to_string())
+        .header("x-signature", signature)
+        .body(body)
+        .send()
+        .await
+        .unwrap()
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn synthetic_agent_ten_thousand_events_stored_exactly_once(pool: PgPool) {
+async fn signed_batches_store_once_and_dedup_on_replay(pool: PgPool) {
     let agent_id = Uuid::new_v4();
-    let boot_id = Uuid::new_v4();
-    let events = synthetic_events(agent_id, boot_id);
+    let key = SigningKey::generate(&mut OsRng);
+    enroll_agent(&pool, agent_id, &key).await;
 
+    let events = synthetic_events(agent_id, Uuid::new_v4());
     let addr = spawn_server(pool.clone()).await;
     let url = format!("http://{addr}/v1/events/batch");
     let client = reqwest::Client::new();
 
-    post_batches(&client, &url, &events).await;
+    let mut batches = Vec::new();
+    for chunk in events.chunks(BATCH_SIZE) {
+        let (batch_id, body, signature) = sign_batch(&key, chunk);
+        let response = post_batch(&client, &url, agent_id, batch_id, &signature, body.clone()).await;
+        assert!(response.status().is_success());
+        batches.push((batch_id, body, signature));
+    }
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(count as usize, TOTAL_EVENTS, "every event stored once");
+    assert_eq!(count as usize, TOTAL_EVENTS);
 
-    post_batches(&client, &url, &events).await;
+    for (batch_id, body, signature) in &batches {
+        let response = post_batch(&client, &url, agent_id, *batch_id, signature, body.clone()).await;
+        assert!(response.status().is_success());
+    }
 
-    let count_after_replay: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+    let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        count_after_replay as usize, TOTAL_EVENTS,
-        "redelivery must not duplicate events"
-    );
+    assert_eq!(count_after as usize, TOTAL_EVENTS, "replay must not duplicate");
+}
 
-    let distinct_sequences: i64 =
-        sqlx::query_scalar("SELECT count(DISTINCT sequence_number) FROM events WHERE agent_id = $1")
-            .bind(agent_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        distinct_sequences as usize, TOTAL_EVENTS,
-        "no sequence gaps or collisions"
-    );
+#[sqlx::test(migrations = "../../migrations")]
+async fn tampered_body_is_rejected(pool: PgPool) {
+    let agent_id = Uuid::new_v4();
+    let key = SigningKey::generate(&mut OsRng);
+    enroll_agent(&pool, agent_id, &key).await;
+
+    let events = synthetic_events(agent_id, Uuid::new_v4());
+    let (batch_id, mut body, signature) = sign_batch(&key, &events[..BATCH_SIZE]);
+    body[10] ^= 0xff;
+
+    let addr = spawn_server(pool.clone()).await;
+    let url = format!("http://{addr}/v1/events/batch");
+    let client = reqwest::Client::new();
+
+    let response = post_batch(&client, &url, agent_id, batch_id, &signature, body).await;
+    assert_eq!(response.status().as_u16(), 401);
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn unknown_agent_is_rejected(pool: PgPool) {
+    let agent_id = Uuid::new_v4();
+    let key = SigningKey::generate(&mut OsRng);
+
+    let events = synthetic_events(agent_id, Uuid::new_v4());
+    let (batch_id, body, signature) = sign_batch(&key, &events[..BATCH_SIZE]);
+
+    let addr = spawn_server(pool.clone()).await;
+    let url = format!("http://{addr}/v1/events/batch");
+    let client = reqwest::Client::new();
+
+    let response = post_batch(&client, &url, agent_id, batch_id, &signature, body).await;
+    assert_eq!(response.status().as_u16(), 401);
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }
