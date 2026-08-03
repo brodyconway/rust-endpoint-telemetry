@@ -7,8 +7,9 @@ use tokio::sync::{mpsc, Notify};
 
 use crate::batcher;
 use crate::collector::Collector;
+use crate::identity::Identity;
 use crate::sender::{HttpConfig, HttpSender};
-use crate::sink::{Sink, SpoolSink};
+use crate::sink::{Sink, SigningSink};
 use crate::spool::Spool;
 
 pub const CHANNEL_CAPACITY: usize = 4096;
@@ -29,7 +30,11 @@ pub struct ForwardConfig {
     pub http: HttpConfig,
 }
 
-pub async fn run_forwarding(collector: Collector, config: ForwardConfig) -> io::Result<()> {
+pub async fn run_forwarding(
+    collector: Collector,
+    config: ForwardConfig,
+    identity: Arc<Identity>,
+) -> io::Result<()> {
     let spool = Arc::new(Spool::open(&config.spool_dir, config.max_spool_batches)?);
     let notify = Arc::new(Notify::new());
     let writer_done = Arc::new(AtomicBool::new(false));
@@ -47,7 +52,7 @@ pub async fn run_forwarding(collector: Collector, config: ForwardConfig) -> io::
     );
     let sender_task = tokio::spawn(sender.run());
 
-    let mut sink = SpoolSink::new(spool, notify.clone());
+    let mut sink = SigningSink::new(identity, spool, notify.clone());
     batcher::run(rx, &mut sink).await;
 
     writer_done.store(true, Ordering::SeqCst);

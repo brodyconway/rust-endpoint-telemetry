@@ -21,7 +21,7 @@ impl Sink for RecordingSink {
 #[tokio::test]
 async fn generates_ten_thousand_events_without_sequence_gaps() {
     let mut sink = RecordingSink::default();
-    let collector = Collector::Synthetic(SyntheticCollector::new(Some(10_000)));
+    let collector = Collector::Synthetic(SyntheticCollector::new(Some(10_000), Uuid::new_v4()));
 
     pipeline::run(collector, &mut sink).await;
 

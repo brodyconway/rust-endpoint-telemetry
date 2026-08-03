@@ -19,6 +19,12 @@ pub struct Cli {
 
     #[arg(long, default_value_t = 10_000)]
     pub max_spool_batches: usize,
+
+    #[arg(long)]
+    pub enrollment_token: Option<String>,
+
+    #[arg(long, default_value = "identity")]
+    pub identity_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

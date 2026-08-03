@@ -18,15 +18,16 @@ const EXECUTABLES: [&str; 6] = [
 
 pub struct SyntheticCollector {
     max_events: Option<u64>,
+    agent_id: Uuid,
 }
 
 impl SyntheticCollector {
-    pub fn new(max_events: Option<u64>) -> Self {
-        Self { max_events }
+    pub fn new(max_events: Option<u64>, agent_id: Uuid) -> Self {
+        Self { max_events, agent_id }
     }
 
     pub async fn run(self, tx: Sender<TelemetryEvent>) {
-        let agent_id = Uuid::new_v4();
+        let agent_id = self.agent_id;
         let boot_id = Uuid::new_v4();
         let hostname = hostname();
         let mut rng = SmallRng::from_entropy();
