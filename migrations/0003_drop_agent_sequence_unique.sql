@@ -1,0 +1,1 @@
+ALTER TABLE events DROP CONSTRAINT events_agent_id_sequence_number_key;

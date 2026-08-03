@@ -157,6 +157,47 @@ async fn tampered_body_is_rejected(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn restarted_agent_reusing_sequence_numbers_is_not_wedged(pool: PgPool) {
+    const K: usize = 20;
+
+    let agent_id = Uuid::new_v4();
+    let key = SigningKey::generate(&mut OsRng);
+    enroll_agent(&pool, agent_id, &key).await;
+
+    let addr = spawn_server(pool.clone()).await;
+    let url = format!("http://{addr}/v1/events/batch");
+    let client = reqwest::Client::new();
+
+    let run1_events = &synthetic_events(agent_id, Uuid::new_v4())[..K];
+    let (batch_id_1, body_1, signature_1) = sign_batch(&key, run1_events);
+    let response_1 = post_batch(&client, &url, agent_id, batch_id_1, &signature_1, body_1).await;
+    assert_eq!(response_1.status().as_u16(), 200, "first run must be accepted");
+
+    let count_after_run1: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count_after_run1 as usize, K);
+
+    let run2_events = &synthetic_events(agent_id, Uuid::new_v4())[..K];
+    let (batch_id_2, body_2, signature_2) = sign_batch(&key, run2_events);
+    assert_ne!(batch_id_1, batch_id_2, "restart produces a new batch id");
+
+    let response_2 = post_batch(&client, &url, agent_id, batch_id_2, &signature_2, body_2).await;
+    assert_eq!(
+        response_2.status().as_u16(),
+        200,
+        "restart reusing sequence numbers must not wedge ingestion"
+    );
+
+    let count_after_run2: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count_after_run2 as usize, 2 * K, "both runs' events must be stored");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn unknown_agent_is_rejected(pool: PgPool) {
     let agent_id = Uuid::new_v4();
     let key = SigningKey::generate(&mut OsRng);

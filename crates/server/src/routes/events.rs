@@ -1,3 +1,5 @@
+use std::io::Read;
+
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -17,6 +19,7 @@ use crate::AppState;
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
+const MAX_DECOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 
 fn event_type(payload: &EventPayload) -> &'static str {
     match payload {
@@ -67,7 +70,12 @@ pub async fn ingest_batch(
         return Err(AppError::Unauthorized("signature verification failed".to_string()));
     }
 
-    let raw = zstd::decode_all(body.as_ref())
+    let decoder = zstd::stream::read::Decoder::new(body.as_ref())
+        .map_err(|_| AppError::BadRequest("invalid batch encoding".to_string()))?;
+    let mut raw = Vec::new();
+    decoder
+        .take(MAX_DECOMPRESSED_BYTES)
+        .read_to_end(&mut raw)
         .map_err(|_| AppError::BadRequest("invalid batch encoding".to_string()))?;
     let events: Vec<TelemetryEvent> = serde_json::from_slice(&raw)
         .map_err(|_| AppError::BadRequest("invalid batch payload".to_string()))?;

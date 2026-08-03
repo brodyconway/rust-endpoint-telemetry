@@ -54,8 +54,8 @@ enrollment_tokens (
 )
 ```
 
-The `token_hash` is the SHA-256 hex digest of the token. Plaintext tokens are
-never stored.
+The `token_hash` is the base64-encoded SHA-256 digest of the token. Plaintext
+tokens are never stored.
 
 ## Server
 

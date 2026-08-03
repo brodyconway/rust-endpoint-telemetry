@@ -1,6 +1,8 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -15,6 +17,15 @@ pub async fn enroll(
     State(state): State<AppState>,
     Json(request): Json<EnrollRequest>,
 ) -> AppResult<(StatusCode, Json<EnrollResponse>)> {
+    let public_key_bytes = STANDARD
+        .decode(&request.public_key)
+        .map_err(|_| AppError::BadRequest("public_key must be base64 of a 32-byte ed25519 key".to_string()))?;
+    if public_key_bytes.len() != 32 {
+        return Err(AppError::BadRequest(
+            "public_key must be base64 of a 32-byte ed25519 key".to_string(),
+        ));
+    }
+
     let agent_id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
 
