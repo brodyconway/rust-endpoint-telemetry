@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use rand::{thread_rng, Rng};
 use reqwest::Client;
 use tokio::sync::Notify;
 use tokio::time::sleep;
@@ -27,6 +28,18 @@ enum Delivery {
     Delivered,
     Rejected,
     Retry,
+}
+
+fn grow_backoff(current: Duration, max: Duration) -> Duration {
+    (current * 2).min(max)
+}
+
+fn jitter(base: Duration, current: Duration, rng: &mut impl Rng) -> Duration {
+    if current <= base {
+        return base;
+    }
+    let span = (current - base).as_nanos() as u64;
+    base + Duration::from_nanos(rng.gen_range(0..=span))
 }
 
 pub struct HttpSender {
@@ -74,8 +87,9 @@ impl HttpSender {
                             backoff = self.config.base_backoff;
                         }
                         Delivery::Retry => {
-                            sleep(backoff).await;
-                            backoff = (backoff * 2).min(self.config.max_backoff);
+                            let nap = jitter(self.config.base_backoff, backoff, &mut thread_rng());
+                            sleep(nap).await;
+                            backoff = grow_backoff(backoff, self.config.max_backoff);
                         }
                     }
                 }
@@ -124,5 +138,39 @@ impl HttpSender {
             }
             Err(_) => Delivery::Retry,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::rngs::SmallRng;
+    use rand::SeedableRng;
+
+    #[test]
+    fn grow_backoff_doubles_and_caps_at_max() {
+        let max = Duration::from_secs(60);
+        assert_eq!(grow_backoff(Duration::from_secs(1), max), Duration::from_secs(2));
+        assert_eq!(grow_backoff(Duration::from_secs(40), max), max);
+        assert_eq!(grow_backoff(max, max), max);
+    }
+
+    #[test]
+    fn jitter_stays_within_base_and_current() {
+        let mut rng = SmallRng::seed_from_u64(7);
+        let base = Duration::from_millis(100);
+        let current = Duration::from_secs(10);
+        for _ in 0..10_000 {
+            let picked = jitter(base, current, &mut rng);
+            assert!(picked >= base, "{picked:?} below base");
+            assert!(picked <= current, "{picked:?} above current");
+        }
+    }
+
+    #[test]
+    fn jitter_returns_base_when_current_equals_base() {
+        let mut rng = SmallRng::seed_from_u64(1);
+        let base = Duration::from_millis(250);
+        assert_eq!(jitter(base, base, &mut rng), base);
     }
 }

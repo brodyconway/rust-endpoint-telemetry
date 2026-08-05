@@ -1,5 +1,5 @@
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -47,8 +47,13 @@ impl Spool {
         let tmp = self.dir.join(format!("{name}.{TMP_SUFFIX}"));
         let final_path = self.dir.join(&name);
 
-        fs::write(&tmp, bytes)?;
+        let mut file = File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+
         fs::rename(&tmp, &final_path)?;
+        File::open(&self.dir)?.sync_all()?;
 
         self.enforce_cap()?;
         Ok(())
