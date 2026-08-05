@@ -21,28 +21,6 @@ impl Sink for StdoutSink {
     }
 }
 
-pub struct SpoolSink {
-    spool: Arc<Spool>,
-    notify: Arc<Notify>,
-}
-
-impl SpoolSink {
-    pub fn new(spool: Arc<Spool>, notify: Arc<Notify>) -> Self {
-        Self { spool, notify }
-    }
-}
-
-impl Sink for SpoolSink {
-    fn write_batch(&mut self, events: &[TelemetryEvent]) {
-        let bytes = serde_json::to_vec(events).expect("serialize batch");
-        if let Err(error) = self.spool.write(&bytes) {
-            eprintln!("spool write failed: {error}");
-            return;
-        }
-        self.notify.notify_one();
-    }
-}
-
 pub struct SigningSink {
     identity: Arc<Identity>,
     spool: Arc<Spool>,
