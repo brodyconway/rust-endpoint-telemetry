@@ -17,9 +17,9 @@ pub async fn enroll(
     State(state): State<AppState>,
     Json(request): Json<EnrollRequest>,
 ) -> AppResult<(StatusCode, Json<EnrollResponse>)> {
-    let public_key_bytes = STANDARD
-        .decode(&request.public_key)
-        .map_err(|_| AppError::BadRequest("public_key must be base64 of a 32-byte ed25519 key".to_string()))?;
+    let public_key_bytes = STANDARD.decode(&request.public_key).map_err(|_| {
+        AppError::BadRequest("public_key must be base64 of a 32-byte ed25519 key".to_string())
+    })?;
     if public_key_bytes.len() != 32 {
         return Err(AppError::BadRequest(
             "public_key must be base64 of a 32-byte ed25519 key".to_string(),

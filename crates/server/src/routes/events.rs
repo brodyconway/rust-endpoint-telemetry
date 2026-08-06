@@ -15,6 +15,7 @@ use crate::crypto;
 use crate::error::{AppError, AppResult};
 use crate::models::EventRow;
 use crate::pagination::{decode_cursor, encode_cursor};
+use crate::routes::rules;
 use crate::AppState;
 
 const DEFAULT_LIMIT: i64 = 100;
@@ -47,6 +48,7 @@ pub struct IngestResponse {
     pub batch_id: Uuid,
     pub received: usize,
     pub stored: u64,
+    pub alerts: u64,
 }
 
 pub async fn ingest_batch(
@@ -64,10 +66,13 @@ pub async fn ingest_batch(
             .fetch_optional(&state.pool)
             .await?
             .flatten();
-    let public_key = public_key.ok_or_else(|| AppError::Unauthorized("unknown agent".to_string()))?;
+    let public_key =
+        public_key.ok_or_else(|| AppError::Unauthorized("unknown agent".to_string()))?;
 
     if !crypto::verify(&public_key, signature, &body) {
-        return Err(AppError::Unauthorized("signature verification failed".to_string()));
+        return Err(AppError::Unauthorized(
+            "signature verification failed".to_string(),
+        ));
     }
 
     let decoder = zstd::stream::read::Decoder::new(body.as_ref())
@@ -107,6 +112,7 @@ pub async fn ingest_batch(
             batch_id,
             received: events.len(),
             stored: 0,
+            alerts: 0,
         }));
     }
 
@@ -139,13 +145,58 @@ pub async fn ingest_batch(
 
     let stored = builder.build().execute(&mut *tx).await?.rows_affected();
 
+    let alerts = evaluate_and_store_alerts(&mut tx, &events).await?;
+
     tx.commit().await?;
 
     Ok(Json(IngestResponse {
         batch_id,
         received: events.len(),
         stored,
+        alerts,
     }))
+}
+
+async fn evaluate_and_store_alerts(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    events: &[TelemetryEvent],
+) -> AppResult<u64> {
+    let rules = rules::load_enabled(&mut **tx).await?;
+    if rules.is_empty() {
+        return Ok(0);
+    }
+
+    let mut matches: Vec<(Uuid, Uuid, Uuid, &str)> = Vec::new();
+    for event in events {
+        for rule in &rules {
+            if let Some(rule_id) = rule.id {
+                if detection::evaluate(rule, event) {
+                    matches.push((rule_id, event.event_id, event.agent_id, &rule.severity));
+                }
+            }
+        }
+    }
+
+    if matches.is_empty() {
+        return Ok(0);
+    }
+
+    let mut builder: QueryBuilder<Postgres> =
+        QueryBuilder::new("INSERT INTO alerts (rule_id, event_id, agent_id, severity) ");
+
+    builder.push_values(
+        matches.iter(),
+        |mut row, (rule_id, event_id, agent_id, severity)| {
+            row.push_bind(*rule_id)
+                .push_bind(*event_id)
+                .push_bind(*agent_id)
+                .push_bind(*severity);
+        },
+    );
+
+    builder.push(" ON CONFLICT (rule_id, event_id) DO NOTHING");
+
+    Ok(builder.build().execute(&mut **tx).await?.rows_affected())
 }
 
 #[derive(Debug, Deserialize)]

@@ -26,6 +26,50 @@ pub struct EventRow {
     pub received_at: DateTime<Utc>,
 }
 
+#[derive(Debug, FromRow)]
+pub struct RuleRow {
+    pub id: Uuid,
+    pub name: String,
+    pub description: Option<String>,
+    pub event_type: Option<String>,
+    pub severity: String,
+    pub definition: Json<serde_json::Value>,
+    pub mitre_techniques: Vec<String>,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+impl RuleRow {
+    pub fn into_rule(self) -> Result<detection::Rule, serde_json::Error> {
+        Ok(detection::Rule {
+            id: Some(self.id),
+            name: self.name,
+            event_type: self.event_type,
+            conditions: serde_json::from_value(self.definition.0)?,
+            severity: self.severity,
+            mitre_techniques: self.mitre_techniques,
+            enabled: self.enabled,
+        })
+    }
+}
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct AlertRow {
+    #[serde(skip_serializing)]
+    pub seq: i64,
+    pub id: Uuid,
+    pub rule_id: Uuid,
+    pub rule_name: String,
+    pub severity: String,
+    pub mitre_techniques: Vec<String>,
+    pub event_id: Uuid,
+    pub agent_id: Uuid,
+    pub event_type: String,
+    pub executable: String,
+    pub observed_at: i64,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Debug, FromRow, Serialize)]
 pub struct AgentRow {
     pub id: Uuid,

@@ -109,7 +109,8 @@ async fn signed_batches_store_once_and_dedup_on_replay(pool: PgPool) {
     let mut batches = Vec::new();
     for chunk in events.chunks(BATCH_SIZE) {
         let (batch_id, body, signature) = sign_batch(&key, chunk);
-        let response = post_batch(&client, &url, agent_id, batch_id, &signature, body.clone()).await;
+        let response =
+            post_batch(&client, &url, agent_id, batch_id, &signature, body.clone()).await;
         assert!(response.status().is_success());
         batches.push((batch_id, body, signature));
     }
@@ -121,7 +122,8 @@ async fn signed_batches_store_once_and_dedup_on_replay(pool: PgPool) {
     assert_eq!(count as usize, TOTAL_EVENTS);
 
     for (batch_id, body, signature) in &batches {
-        let response = post_batch(&client, &url, agent_id, *batch_id, signature, body.clone()).await;
+        let response =
+            post_batch(&client, &url, agent_id, *batch_id, signature, body.clone()).await;
         assert!(response.status().is_success());
     }
 
@@ -129,7 +131,10 @@ async fn signed_batches_store_once_and_dedup_on_replay(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(count_after as usize, TOTAL_EVENTS, "replay must not duplicate");
+    assert_eq!(
+        count_after as usize, TOTAL_EVENTS,
+        "replay must not duplicate"
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -171,7 +176,11 @@ async fn restarted_agent_reusing_sequence_numbers_is_not_wedged(pool: PgPool) {
     let run1_events = &synthetic_events(agent_id, Uuid::new_v4())[..K];
     let (batch_id_1, body_1, signature_1) = sign_batch(&key, run1_events);
     let response_1 = post_batch(&client, &url, agent_id, batch_id_1, &signature_1, body_1).await;
-    assert_eq!(response_1.status().as_u16(), 200, "first run must be accepted");
+    assert_eq!(
+        response_1.status().as_u16(),
+        200,
+        "first run must be accepted"
+    );
 
     let count_after_run1: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
         .fetch_one(&pool)
@@ -194,7 +203,11 @@ async fn restarted_agent_reusing_sequence_numbers_is_not_wedged(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(count_after_run2 as usize, 2 * K, "both runs' events must be stored");
+    assert_eq!(
+        count_after_run2 as usize,
+        2 * K,
+        "both runs' events must be stored"
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]

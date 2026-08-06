@@ -19,4 +19,5 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 protocol = { path = "crates/protocol" }
+detection = { path = "crates/detection" }
 endpoint-ebpf-common = { path = "ebpf/endpoint-ebpf-common" }
