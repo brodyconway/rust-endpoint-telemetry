@@ -2,6 +2,7 @@ pub mod agents;
 pub mod alerts;
 pub mod events;
 pub mod health;
+pub mod investigations;
 pub mod rules;
 
 use axum::routing::{get, post, put};
@@ -22,4 +23,12 @@ pub fn router() -> Router<AppState> {
         .route("/v1/rules/:id", put(rules::update).delete(rules::delete))
         .route("/v1/alerts", get(alerts::list))
         .route("/v1/alerts/:id", get(alerts::get_one))
+        .route(
+            "/v1/investigations/:alert_id/timeline",
+            get(investigations::timeline),
+        )
+        .route(
+            "/v1/investigations/:alert_id/process-tree",
+            get(investigations::process_tree),
+        )
 }
