@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aya::maps::{Array, PerCpuArray, RingBuf};
+use aya::maps::{PerCpuArray, RingBuf};
 use aya::programs::TracePoint;
 use aya::Ebpf;
 use endpoint_ebpf_common::KernelEvent;
