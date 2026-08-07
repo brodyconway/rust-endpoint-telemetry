@@ -70,6 +70,27 @@ pub struct AlertRow {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AlertEvent {
+    pub id: Uuid,
+    pub rule_id: Uuid,
+    pub rule_name: String,
+    pub severity: String,
+    pub mitre_techniques: Vec<String>,
+    pub event_id: Uuid,
+    pub agent_id: Uuid,
+    pub event_type: String,
+    pub executable: String,
+    pub observed_at: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub id: Uuid,
+    pub username: String,
+}
+
 #[derive(Debug, FromRow, Serialize)]
 pub struct AgentRow {
     pub id: Uuid,

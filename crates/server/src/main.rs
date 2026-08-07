@@ -34,6 +34,13 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     }
 
+    if let (Ok(username), Ok(password)) = (
+        std::env::var("ADMIN_USERNAME"),
+        std::env::var("ADMIN_PASSWORD"),
+    ) {
+        server::seed_admin(&pool, &username, &password).await?;
+    }
+
     let app = app(pool).layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = bind_addr.parse()?;

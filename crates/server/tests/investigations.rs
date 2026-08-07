@@ -1,8 +1,9 @@
-use std::net::SocketAddr;
-
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+mod common;
+use common::{login_client, spawn_server};
 
 const BASE: i64 = 1_700_000_000_000;
 
@@ -15,16 +16,6 @@ struct EventSpec {
     executable: &'static str,
     event_type: &'static str,
     payload: Value,
-}
-
-async fn spawn_server(pool: PgPool) -> SocketAddr {
-    let app = server::app(pool);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    addr
 }
 
 async fn insert_agent(pool: &PgPool, agent_id: Uuid) {
@@ -231,7 +222,7 @@ async fn timeline_links_lineage_files_network_and_surrounding(pool: PgPool) {
         .unwrap();
 
     let addr = spawn_server(pool.clone()).await;
-    let client = reqwest::Client::new();
+    let client = login_client(&pool, addr).await;
     let url = format!("http://{addr}/v1/investigations/{alert_id}/timeline");
     let response = client.get(&url).send().await.unwrap();
     assert_eq!(response.status().as_u16(), 200);
@@ -294,7 +285,7 @@ async fn process_tree_nests_ancestors_and_children(pool: PgPool) {
     let (alert_id, _boot_id, _events) = seed(&pool).await;
 
     let addr = spawn_server(pool.clone()).await;
-    let client = reqwest::Client::new();
+    let client = login_client(&pool, addr).await;
     let url = format!("http://{addr}/v1/investigations/{alert_id}/process-tree");
     let response = client.get(&url).send().await.unwrap();
     assert_eq!(response.status().as_u16(), 200);
@@ -324,7 +315,7 @@ async fn process_tree_nests_ancestors_and_children(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn unknown_alert_returns_404(pool: PgPool) {
     let addr = spawn_server(pool.clone()).await;
-    let client = reqwest::Client::new();
+    let client = login_client(&pool, addr).await;
     let missing = Uuid::new_v4();
 
     let timeline = client

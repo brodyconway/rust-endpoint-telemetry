@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::io::Read;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -13,7 +15,7 @@ use protocol::{EventPayload, TelemetryEvent};
 
 use crate::crypto;
 use crate::error::{AppError, AppResult};
-use crate::models::EventRow;
+use crate::models::{AlertEvent, EventRow};
 use crate::pagination::{decode_cursor, encode_cursor};
 use crate::routes::rules;
 use crate::AppState;
@@ -149,54 +151,100 @@ pub async fn ingest_batch(
 
     tx.commit().await?;
 
+    let alert_count = alerts.len() as u64;
+    for alert in alerts {
+        let _ = state.alert_tx.send(alert);
+    }
+
     Ok(Json(IngestResponse {
         batch_id,
         received: events.len(),
         stored,
-        alerts,
+        alerts: alert_count,
     }))
+}
+
+struct RuleMatch<'a> {
+    rule_id: Uuid,
+    event: &'a TelemetryEvent,
+    severity: &'a str,
+    rule_name: &'a str,
+    mitre_techniques: &'a [String],
 }
 
 async fn evaluate_and_store_alerts(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     events: &[TelemetryEvent],
-) -> AppResult<u64> {
+) -> AppResult<Vec<AlertEvent>> {
     let rules = rules::load_enabled(&mut **tx).await?;
     if rules.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
 
-    let mut matches: Vec<(Uuid, Uuid, Uuid, &str)> = Vec::new();
+    let mut matches: Vec<RuleMatch> = Vec::new();
     for event in events {
         for rule in &rules {
             if let Some(rule_id) = rule.id {
                 if detection::evaluate(rule, event) {
-                    matches.push((rule_id, event.event_id, event.agent_id, &rule.severity));
+                    matches.push(RuleMatch {
+                        rule_id,
+                        event,
+                        severity: &rule.severity,
+                        rule_name: &rule.name,
+                        mitre_techniques: &rule.mitre_techniques,
+                    });
                 }
             }
         }
     }
 
     if matches.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
+
+    let by_key: HashMap<(Uuid, Uuid), &RuleMatch> = matches
+        .iter()
+        .map(|m| ((m.rule_id, m.event.event_id), m))
+        .collect();
 
     let mut builder: QueryBuilder<Postgres> =
         QueryBuilder::new("INSERT INTO alerts (rule_id, event_id, agent_id, severity) ");
 
-    builder.push_values(
-        matches.iter(),
-        |mut row, (rule_id, event_id, agent_id, severity)| {
-            row.push_bind(*rule_id)
-                .push_bind(*event_id)
-                .push_bind(*agent_id)
-                .push_bind(*severity);
-        },
+    builder.push_values(matches.iter(), |mut row, m| {
+        row.push_bind(m.rule_id)
+            .push_bind(m.event.event_id)
+            .push_bind(m.event.agent_id)
+            .push_bind(m.severity);
+    });
+
+    builder.push(
+        " ON CONFLICT (rule_id, event_id) DO NOTHING RETURNING id, rule_id, event_id, created_at",
     );
 
-    builder.push(" ON CONFLICT (rule_id, event_id) DO NOTHING");
+    let inserted: Vec<(Uuid, Uuid, Uuid, DateTime<Utc>)> =
+        builder.build_query_as().fetch_all(&mut **tx).await?;
 
-    Ok(builder.build().execute(&mut **tx).await?.rows_affected())
+    let alerts = inserted
+        .into_iter()
+        .filter_map(|(id, rule_id, event_id, created_at)| {
+            let m = by_key.get(&(rule_id, event_id))?;
+            Some(AlertEvent {
+                id,
+                rule_id,
+                rule_name: m.rule_name.to_string(),
+                severity: m.severity.to_string(),
+                mitre_techniques: m.mitre_techniques.to_vec(),
+                event_id,
+                agent_id: m.event.agent_id,
+                event_type: event_type(&m.event.payload).to_string(),
+                executable: m.event.executable.clone(),
+                observed_at: m.event.observed_at as i64,
+                created_at,
+            })
+        })
+        .collect();
+
+    Ok(alerts)
 }
 
 #[derive(Debug, Deserialize)]
