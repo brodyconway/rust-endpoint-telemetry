@@ -18,9 +18,10 @@ zstd = "0.13"
 base64 = "0.22"
 aya = { version = "0.13", optional = true }
 libc = { version = "0.2", optional = true }
+anyhow = { version = "1", optional = true }
 
 [features]
-ebpf = ["dep:aya", "dep:libc"]
+ebpf = ["dep:aya", "dep:libc", "dep:anyhow"]
 
 [[bin]]
 name = "endpoint-agent"
