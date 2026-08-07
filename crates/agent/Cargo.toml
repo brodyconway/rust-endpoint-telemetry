@@ -16,6 +16,11 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 zstd = "0.13"
 base64 = "0.22"
+aya = { version = "0.13", optional = true }
+libc = { version = "0.2", optional = true }
+
+[features]
+ebpf = ["dep:aya", "dep:libc"]
 
 [[bin]]
 name = "endpoint-agent"
@@ -25,3 +30,8 @@ path = "src/main.rs"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 wiremock = "0.6"
 tempfile = "3"
+
+[build-dependencies]
+aya-build = "0.1"
+cargo_metadata = "0.18"
+anyhow = "1"

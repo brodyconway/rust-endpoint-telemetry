@@ -30,6 +30,7 @@ async fn main() -> std::io::Result<()> {
         CollectorKind::Synthetic => {
             Collector::Synthetic(SyntheticCollector::new(cli.max_events, identity.agent_id))
         }
+        CollectorKind::Ebpf => build_ebpf_collector(cli.max_events, identity.agent_id)?,
     };
 
     let batch_url = format!("{}/v1/events/batch", cli.server_url.trim_end_matches('/'));
@@ -55,4 +56,17 @@ async fn main() -> std::io::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(feature = "ebpf")]
+fn build_ebpf_collector(max_events: Option<u64>, agent_id: uuid::Uuid) -> std::io::Result<Collector> {
+    use agent::collector::EbpfCollector;
+    Ok(Collector::Ebpf(EbpfCollector::new(max_events, agent_id)))
+}
+
+#[cfg(not(feature = "ebpf"))]
+fn build_ebpf_collector(_max_events: Option<u64>, _agent_id: uuid::Uuid) -> std::io::Result<Collector> {
+    Err(std::io::Error::other(
+        "agent was built without the `ebpf` feature; rebuild with --features ebpf on Linux",
+    ))
 }

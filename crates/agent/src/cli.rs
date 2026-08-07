@@ -31,4 +31,5 @@ pub struct Cli {
 #[value(rename_all = "snake_case")]
 pub enum CollectorKind {
     Synthetic,
+    Ebpf,
 }
