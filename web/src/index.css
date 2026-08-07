@@ -1,0 +1,131 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0b0f14;
+  --surface: #121821;
+  --surface-2: #1a2230;
+  --border: #263041;
+  --text: #e4e9f1;
+  --muted: #8a97ab;
+  --signal: #46e0b0;
+  --crit: #ff4d6d;
+  --high: #ff8a3d;
+  --medium: #e5c544;
+  --low: #55c2ff;
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--signal) 30%, transparent);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded border border-border bg-surface;
+  }
+
+  .eyebrow {
+    @apply font-mono text-[11px] uppercase tracking-[0.18em] text-muted;
+  }
+
+  .field {
+    @apply h-9 rounded border border-border bg-surface-2 px-3 text-sm text-text placeholder:text-muted focus:border-signal;
+  }
+
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded border border-border bg-surface-2 px-3 text-sm font-medium text-text transition-colors hover:border-signal/60 hover:text-signal disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply border-signal/40 bg-signal/10 text-signal hover:bg-signal/20;
+  }
+
+  .btn-danger {
+    @apply hover:border-crit/60 hover:text-crit;
+  }
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+@keyframes wire-flash {
+  0% {
+    opacity: 0.15;
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.15;
+  }
+}
+
+@keyframes row-enter {
+  from {
+    background-color: color-mix(in srgb, var(--signal) 16%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.live-dot {
+  animation: live-pulse 1.8s ease-in-out infinite;
+}
+
+.wire-flash {
+  animation: wire-flash 900ms ease-out;
+}
+
+.row-enter {
+  animation: row-enter 1.6s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot,
+  .wire-flash,
+  .row-enter {
+    animation: none;
+  }
+}
