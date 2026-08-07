@@ -1,4 +1,5 @@
 pub mod synthetic;
+pub mod kernel_event;
 
 use protocol::TelemetryEvent;
 use tokio::sync::mpsc::Sender;
