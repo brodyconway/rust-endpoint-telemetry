@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 
 # Built as a standalone bpfel-unknown-none target, outside the main workspace.
 [dependencies]
+aya-ebpf = "0.1"
 endpoint-ebpf-common = { path = "../endpoint-ebpf-common" }
 
 [[bin]]
