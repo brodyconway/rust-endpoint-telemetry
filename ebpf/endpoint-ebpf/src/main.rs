@@ -4,7 +4,7 @@
 use aya_ebpf::{
     helpers::{
         bpf_get_current_comm, bpf_get_current_pid_tgid, bpf_get_current_uid_gid,
-        bpf_ktime_get_ns, bpf_probe_read_user, bpf_probe_read_user_str_bytes,
+        bpf_ktime_get_ns, bpf_probe_read_user_buf, bpf_probe_read_user_str_bytes,
     },
     macros::{map, tracepoint},
     maps::{PerCpuArray, RingBuf},
@@ -89,12 +89,8 @@ pub fn sys_enter_connect(ctx: TracePointContext) -> u32 {
                 .read_at::<u64>(CONNECT_ADDRLEN_OFFSET)
                 .unwrap_or(0)
                 .min(PATH_LEN as u64) as usize;
-            if len > 0 {
-                let _ = bpf_probe_read_user(
-                    addr_ptr,
-                    event.path_or_address.as_mut_ptr(),
-                    len,
-                );
+            if let Some(dst) = event.path_or_address.get_mut(..len) {
+                let _ = bpf_probe_read_user_buf(addr_ptr, dst);
             }
         }
     }
