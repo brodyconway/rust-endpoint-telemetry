@@ -2,24 +2,50 @@ services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_USER: telemetry
-      POSTGRES_PASSWORD: telemetry
-      POSTGRES_DB: telemetry
+      POSTGRES_USER: ${POSTGRES_USER:-telemetry}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-telemetry}
+      POSTGRES_DB: ${POSTGRES_DB:-telemetry}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-telemetry} -d ${POSTGRES_DB:-telemetry}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
 
   server:
     build:
       context: .
       dockerfile: deploy/server.Dockerfile
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     environment:
-      DATABASE_URL: postgres://telemetry:telemetry@db:5432/telemetry
+      DATABASE_URL: postgres://${POSTGRES_USER:-telemetry}:${POSTGRES_PASSWORD:-telemetry}@db:5432/${POSTGRES_DB:-telemetry}
+      BIND_ADDR: 0.0.0.0:8080
+      RUST_LOG: ${RUST_LOG:-info}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ENROLLMENT_TOKEN: ${ENROLLMENT_TOKEN:-}
     ports:
-      - "8080:8080"
+      - "${SERVER_PORT:-8080}:8080"
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "${DASHBOARD_PORT:-8081}:80"
+    restart: unless-stopped
 
 volumes:
   db-data:

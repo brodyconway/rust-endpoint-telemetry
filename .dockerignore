@@ -1,0 +1,12 @@
+target
+**/target
+node_modules
+**/node_modules
+web/dist
+.git
+.env
+spool
+identity
+demo
+docs
+**/.DS_Store

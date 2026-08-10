@@ -1,0 +1,33 @@
+[Unit]
+Description=Endpoint telemetry agent
+Documentation=https://github.com/brodyconway/rust-endpoint-telemetry
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/endpoint-agent/agent.conf
+ExecStart=/usr/local/bin/endpoint-agent
+
+Restart=on-failure
+RestartSec=5s
+
+DynamicUser=yes
+StateDirectory=endpoint-agent
+StateDirectoryMode=0700
+
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_RESOURCE
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_RESOURCE
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

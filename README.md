@@ -29,8 +29,70 @@ separately against the `bpfel-unknown-none` target.
 
 ## Local stack
 
+Copy the example environment file and adjust the credentials, then bring the
+stack up:
+
 ```bash
-docker compose up
+cp .env.example .env
+docker compose up --build
+```
+
+This starts three services:
+
+| Service     | Container port | Host port (default) | Purpose                          |
+| ----------- | -------------- | ------------------- | -------------------------------- |
+| `db`        | 5432           | `POSTGRES_PORT`     | PostgreSQL storage.              |
+| `server`    | 8080           | `SERVER_PORT`       | Ingestion + query API.           |
+| `dashboard` | 80             | `DASHBOARD_PORT`    | Web UI, proxies `/v1` to server. |
+
+The dashboard is served at `http://localhost:${DASHBOARD_PORT}` (default
+`8081`). Each service defines a health check; the server runs database
+migrations on startup and seeds the admin user and enrollment token from the
+environment. The server emits structured JSON logs at `RUST_LOG` verbosity.
+
+`SESSION_COOKIE_SECURE` defaults to `false` for local HTTP; set it to `true`
+when serving the dashboard over HTTPS.
+
+## Release builds
+
+Build optimized server and agent binaries:
+
+```bash
+cargo build --release -p server
+cargo build --release -p agent
+```
+
+The agent's eBPF collector is compiled only under the `ebpf` feature on Linux
+(see below); the release binary above uses the synthetic collector unless built
+with `--features ebpf`.
+
+Build the container images:
+
+```bash
+docker compose build
+```
+
+## Agent deployment (Linux)
+
+Build the agent with the eBPF collector, then install it as a systemd service:
+
+```bash
+cargo build -p agent --release --features ebpf
+sudo deploy/install-agent.sh \
+  --server-url http://your-server:8080 \
+  --enrollment-token <token>
+sudo systemctl start endpoint-agent
+```
+
+The agent is configured through `/etc/endpoint-agent/agent.conf` (an
+`EnvironmentFile` read by the systemd unit). The unit restarts on failure and
+runs under a dynamic user with only `CAP_BPF`, `CAP_PERFMON`, and
+`CAP_SYS_RESOURCE` — the capabilities required to load and operate the
+tracepoint probes. Remove it with:
+
+```bash
+sudo deploy/uninstall-agent.sh          # keep config and state
+sudo deploy/uninstall-agent.sh --purge  # also remove config, identity, spool
 ```
 
 ## eBPF collector (Linux)
