@@ -35,7 +35,7 @@ rust-endpoint-telemetry/
 
 ### Workspace notes
 
-- The Cargo workspace includes `crates/protocol`, `crates/agent`, `crates/server`, `crates/detection`, and `ebpf/endpoint-ebpf-common`.
-- `ebpf/endpoint-ebpf` is built as a separate `no_std` target and is excluded from the main workspace.
+- The Cargo workspace includes `crates/protocol`, `crates/agent`, `crates/server`, `crates/detection`, `ebpf/endpoint-ebpf-common`, and `ebpf/endpoint-ebpf`.
+- `ebpf/endpoint-ebpf` is a workspace member but is kept out of `default-members`, so host `cargo build`/`cargo test` skip it. It is compiled only for the `bpfel-unknown-none` target by `aya-build` from the `agent` crate's `build.rs` under the `ebpf` feature.
 - `web/` is a separate pnpm/Vite frontend.
 - `migrations/` holds PostgreSQL migrations for the `server`.

@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
-# Built as a standalone bpfel-unknown-none target, outside the main workspace.
 [dependencies]
 aya-ebpf = "0.1"
 endpoint-ebpf-common = { path = "../endpoint-ebpf-common" }
@@ -12,9 +11,3 @@ endpoint-ebpf-common = { path = "../endpoint-ebpf-common" }
 [[bin]]
 name = "endpoint-ebpf"
 path = "src/main.rs"
-
-[profile.release]
-opt-level = 2
-debug = false
-lto = true
-panic = "abort"

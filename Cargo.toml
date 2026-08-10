@@ -6,11 +6,15 @@ members = [
     "crates/server",
     "crates/detection",
     "ebpf/endpoint-ebpf-common",
+    "ebpf/endpoint-ebpf",
 ]
-
-# The eBPF crate (ebpf/endpoint-ebpf) is built as a separate no_std target
-# and is intentionally excluded from the main workspace.
-exclude = ["ebpf/endpoint-ebpf"]
+default-members = [
+    "crates/protocol",
+    "crates/agent",
+    "crates/server",
+    "crates/detection",
+    "ebpf/endpoint-ebpf-common",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,3 +25,6 @@ license = "MIT OR Apache-2.0"
 protocol = { path = "crates/protocol" }
 detection = { path = "crates/detection" }
 endpoint-ebpf-common = { path = "ebpf/endpoint-ebpf-common" }
+
+[profile.release.package.endpoint-ebpf]
+opt-level = 2
