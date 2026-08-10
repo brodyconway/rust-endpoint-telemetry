@@ -7,6 +7,7 @@ use aya_ebpf::{
         bpf_ktime_get_ns, bpf_probe_read_user_buf, bpf_probe_read_user_str_bytes,
     },
     macros::{map, tracepoint},
+    maps::ring_buf::RingBufEntry,
     maps::{PerCpuArray, RingBuf},
     programs::TracePointContext,
 };
@@ -31,70 +32,86 @@ fn record_dropped() {
     }
 }
 
-fn base_event(event_type: KernelEventType) -> KernelEvent {
-    let mut event = KernelEvent::zeroed();
-    event.event_type = event_type as u32;
-    event.timestamp_ns = unsafe { bpf_ktime_get_ns() };
-    event.pid = (bpf_get_current_pid_tgid() >> 32) as u32;
-    event.uid = bpf_get_current_uid_gid() as u32;
-    if let Ok(comm) = bpf_get_current_comm() {
-        event.comm = comm;
+fn reserve() -> Option<RingBufEntry<KernelEvent>> {
+    match EVENTS.reserve::<KernelEvent>(0) {
+        Some(entry) => Some(entry),
+        None => {
+            record_dropped();
+            None
+        }
     }
-    event
 }
 
-fn emit(event: KernelEvent) {
-    match EVENTS.reserve::<KernelEvent>(0) {
-        Some(mut entry) => {
-            entry.write(event);
-            entry.submit(0);
-        }
-        None => record_dropped(),
+#[inline(always)]
+unsafe fn fill_base(event: *mut KernelEvent, event_type: KernelEventType) {
+    core::ptr::write_bytes(event, 0, 1);
+    (*event).event_type = event_type as u32;
+    (*event).timestamp_ns = bpf_ktime_get_ns();
+    (*event).pid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    (*event).uid = bpf_get_current_uid_gid() as u32;
+    if let Ok(comm) = bpf_get_current_comm() {
+        (*event).comm = comm;
     }
 }
 
 #[tracepoint]
 pub fn sched_process_exec(_ctx: TracePointContext) -> u32 {
-    emit(base_event(KernelEventType::Exec));
+    if let Some(mut entry) = reserve() {
+        unsafe {
+            fill_base(entry.as_mut_ptr(), KernelEventType::Exec);
+        }
+        entry.submit(0);
+    }
     0
 }
 
 #[tracepoint]
 pub fn sched_process_exit(_ctx: TracePointContext) -> u32 {
-    emit(base_event(KernelEventType::Exit));
+    if let Some(mut entry) = reserve() {
+        unsafe {
+            fill_base(entry.as_mut_ptr(), KernelEventType::Exit);
+        }
+        entry.submit(0);
+    }
     0
 }
 
 #[tracepoint]
 pub fn sys_enter_openat(ctx: TracePointContext) -> u32 {
-    let mut event = base_event(KernelEventType::Open);
-    unsafe {
-        if let Ok(filename_ptr) = ctx.read_at::<*const u8>(OPENAT_FILENAME_OFFSET) {
-            let _ = bpf_probe_read_user_str_bytes(filename_ptr, &mut event.path_or_address);
+    if let Some(mut entry) = reserve() {
+        unsafe {
+            let event = entry.as_mut_ptr();
+            fill_base(event, KernelEventType::Open);
+            if let Ok(filename_ptr) = ctx.read_at::<*const u8>(OPENAT_FILENAME_OFFSET) {
+                let _ = bpf_probe_read_user_str_bytes(filename_ptr, &mut (*event).path_or_address);
+            }
+            if let Ok(flags) = ctx.read_at::<i64>(OPENAT_FLAGS_OFFSET) {
+                (*event).flags = flags as u64;
+            }
         }
-        if let Ok(flags) = ctx.read_at::<i64>(OPENAT_FLAGS_OFFSET) {
-            event.flags = flags as u64;
-        }
+        entry.submit(0);
     }
-    emit(event);
     0
 }
 
 #[tracepoint]
 pub fn sys_enter_connect(ctx: TracePointContext) -> u32 {
-    let mut event = base_event(KernelEventType::Connect);
-    unsafe {
-        if let Ok(addr_ptr) = ctx.read_at::<*const u8>(CONNECT_USERVADDR_OFFSET) {
-            let len = ctx
-                .read_at::<u64>(CONNECT_ADDRLEN_OFFSET)
-                .unwrap_or(0)
-                .min(PATH_LEN as u64) as usize;
-            if let Some(dst) = event.path_or_address.get_mut(..len) {
-                let _ = bpf_probe_read_user_buf(addr_ptr, dst);
+    if let Some(mut entry) = reserve() {
+        unsafe {
+            let event = entry.as_mut_ptr();
+            fill_base(event, KernelEventType::Connect);
+            if let Ok(addr_ptr) = ctx.read_at::<*const u8>(CONNECT_USERVADDR_OFFSET) {
+                let len = ctx
+                    .read_at::<u64>(CONNECT_ADDRLEN_OFFSET)
+                    .unwrap_or(0)
+                    .min(PATH_LEN as u64) as usize;
+                if let Some(dst) = (*event).path_or_address.get_mut(..len) {
+                    let _ = bpf_probe_read_user_buf(addr_ptr, dst);
+                }
             }
         }
+        entry.submit(0);
     }
-    emit(event);
     0
 }
 
