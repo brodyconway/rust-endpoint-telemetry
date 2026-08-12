@@ -3,6 +3,12 @@
 Cargo.lock
 .env
 
+# macOS
+.DS_Store
+
+# Playwright MCP output
+.playwright-mcp
+
 # Node / pnpm
 node_modules
 **/node_modules

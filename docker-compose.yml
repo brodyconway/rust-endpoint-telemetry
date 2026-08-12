@@ -47,5 +47,26 @@ services:
       - "${DASHBOARD_PORT:-8081}:80"
     restart: unless-stopped
 
+  agent:
+    build:
+      context: .
+      dockerfile: deploy/agent.Dockerfile
+    profiles: ["demo"]
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      AGENT_COLLECTOR: synthetic
+      AGENT_SERVER_URL: http://server:8080
+      AGENT_ENROLLMENT_TOKEN: ${ENROLLMENT_TOKEN:-}
+      AGENT_MAX_EVENTS: ${DEMO_EVENTS:-5000}
+      AGENT_SPOOL_DIR: /var/lib/endpoint-agent/spool
+      AGENT_IDENTITY_DIR: /var/lib/endpoint-agent/identity
+      HOSTNAME: demo-endpoint-01
+    volumes:
+      - agent-state:/var/lib/endpoint-agent
+    restart: "no"
+
 volumes:
   db-data:
+  agent-state:
